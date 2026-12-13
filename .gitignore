@@ -1,0 +1,39 @@
+# dependencies
+/node_modules
+node_modules/
+/smart-cv-builder/
+/.pnp
+.pnp.js
+
+# next.js
+/.next/
+/out/
+
+# local data fallback (used only when Supabase env vars are not set locally)
+/.data/
+/public/uploads/
+
+# misc
+.DS_Store
+*.pem
+*.traineddata
+!public/eng.traineddata
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files
+.env*.local
+.env
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+.vercel
+.env*
