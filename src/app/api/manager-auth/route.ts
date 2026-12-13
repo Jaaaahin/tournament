@@ -45,7 +45,12 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const action = body.action as "login" | "logout" | "update_pin" | undefined;
+    const action = body.action as
+      | "login"
+      | "logout"
+      | "update_pin"
+      | "change_own_pin"
+      | undefined;
 
     if (action === "logout") {
       const response = NextResponse.json({
@@ -83,6 +88,50 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `${team} অ্যাকাউন্টের নতুন পাসওয়ার্ড সেভ হয়েছে!`,
+      });
+    }
+
+    // Logged-in Manager can change their own account PIN
+    if (action === "change_own_pin") {
+      const authenticatedTeam = await getAuthenticatedManagerTeam();
+      if (!authenticatedTeam) {
+        return NextResponse.json(
+          { error: "পিন পরিবর্তন করতে আগে আপনার অ্যাকাউন্টে লগইন করুন।" },
+          { status: 401 }
+        );
+      }
+
+      const currentPin = String(body.currentPin ?? "").trim();
+      const newPin = String(body.newPin ?? "").trim();
+
+      if (!currentPin || newPin.length < 3) {
+        return NextResponse.json(
+          { error: "বর্তমান PIN এবং কমপক্ষে ৩ অক্ষরের নতুন PIN দিন।" },
+          { status: 400 }
+        );
+      }
+
+      const store = await getPersistentStore();
+      const expectedPin = getEffectivePinForTeam(
+        authenticatedTeam,
+        store.managerPins
+      );
+      if (currentPin.toLowerCase() !== expectedPin.toLowerCase()) {
+        return NextResponse.json(
+          { error: "বর্তমান PIN সঠিক নয়।" },
+          { status: 401 }
+        );
+      }
+
+      const nextPins = {
+        ...(store.managerPins ?? {}),
+        [normKey(authenticatedTeam)]: newPin,
+      };
+      await savePersistentStore({ managerPins: nextPins });
+
+      return NextResponse.json({
+        success: true,
+        message: `${authenticatedTeam} অ্যাকাউন্টের নতুন PIN সফলভাবে সেভ হয়েছে!`,
       });
     }
 

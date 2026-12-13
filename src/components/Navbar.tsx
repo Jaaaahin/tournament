@@ -14,12 +14,14 @@ import {
   Users,
   TrendingUp,
   Gavel,
+  UserCircle2,
 } from "lucide-react";
 import { AdminAuthModal } from "./AdminAuthModal";
 
 export function Navbar() {
   const pathname = usePathname();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [managerTeam, setManagerTeam] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
   useEffect(() => {
@@ -28,9 +30,16 @@ export function Navbar() {
 
   async function checkAdminStatus() {
     try {
-      const res = await fetch("/api/auth", { cache: "no-store" });
-      const data = await res.json();
+      const [res, mgrRes] = await Promise.all([
+        fetch("/api/auth", { cache: "no-store" }),
+        fetch("/api/manager-auth", { cache: "no-store" }),
+      ]);
+      const data = res.ok ? await res.json() : { isAdmin: false };
       setIsAdmin(Boolean(data.isAdmin));
+      if (mgrRes.ok) {
+        const mgr = await mgrRes.json();
+        setManagerTeam(mgr.managerTeam || null);
+      }
     } catch {
       setIsAdmin(false);
     }
@@ -97,11 +106,11 @@ export function Navbar() {
       active: pathname.startsWith("/admin"),
     },
     {
-      href: "/",
+      href: "/upload",
       label: "Upload Screenshot",
       shortLabel: "Upload",
       icon: Upload,
-      active: pathname === "/",
+      active: pathname.startsWith("/upload"),
     },
     {
       href: "/review",
@@ -121,7 +130,7 @@ export function Navbar() {
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070d18]/90 backdrop-blur-xl shadow-lg shadow-black/50">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
           {/* Brand */}
-          <Link href="/table" className="flex items-center gap-2.5 group shrink-0">
+          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
             <div className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-amber-500/20 border border-emerald-400/40 text-emerald-300 shadow-[0_0_18px_-3px_rgba(16,185,129,0.4)] group-hover:scale-105 transition-transform duration-200">
               <Trophy className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-300 drop-shadow-[0_0_6px_rgba(16,185,129,0.7)]" />
             </div>
@@ -176,6 +185,24 @@ export function Navbar() {
                 );
               })}
             </nav>
+
+            {/* Individual Manager Account Pill */}
+            <Link
+              href="/account"
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition ${
+                pathname.startsWith("/account")
+                  ? "border-sky-400 bg-sky-500 text-slate-950 shadow"
+                  : managerTeam
+                  ? "border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                  : "border-slate-700 bg-slate-900/80 text-slate-200 hover:border-sky-400/50 hover:text-white"
+              }`}
+              title="Individual Manager Account"
+            >
+              <UserCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="max-w-[90px] sm:max-w-[120px] truncate">
+                {managerTeam ? managerTeam : "Account"}
+              </span>
+            </Link>
 
             {/* Admin Login / Logout Button */}
             {isAdmin ? (

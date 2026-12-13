@@ -1,666 +1,562 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Upload,
-  Image as ImageIcon,
-  Loader2,
-  AlertCircle,
-  CheckCircle2,
-  ArrowRight,
-  Sparkles,
-  FileImage,
+  Trophy,
+  Gavel,
+  Users,
   Table2,
   Calendar,
-  ShieldCheck,
-  X,
-  Users,
   TrendingUp,
+  ShoppingBag,
+  Sparkles,
+  KeyRound,
+  ArrowRight,
+  Wallet,
+  Shield,
+  Flame,
+  CheckCircle2,
+  UserCircle2,
+  Upload,
 } from "lucide-react";
+import type {
+  BiddingAuctionItem,
+  TeamStanding,
+  WalletTransaction,
+} from "@/lib/types";
+import type { ManagerWalletAccount } from "@/lib/transfer-engine";
 import { StandingsTable } from "@/components/StandingsTable";
-import { AdminAuthModal } from "@/components/AdminAuthModal";
-import {
-  loadBackupTableStateFromSession,
-  safeParseJson,
-  saveBackupTableStateToSession,
-  savePendingExtractionsToSession,
-} from "@/lib/client-session-backup";
-import { ExtractionResult, MatchRecord, TeamStanding } from "@/lib/types";
 
-const ACCEPTED_MIME_TYPES = [
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-];
+const MIN_SQUAD_PLAYERS = 23;
 
-interface SelectedScreenshotItem {
-  file: File;
-  previewUrl: string;
-}
-
-export default function HomeAndUploadPage() {
-  const router = useRouter();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [selectedItems, setSelectedItems] = useState<SelectedScreenshotItem[]>(
-    []
-  );
-  const [isDragging, setIsDragging] = useState(false);
-  const [isExtracting, setIsExtracting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const [standings, setStandings] = useState<TeamStanding[]>([]);
-  const [storageMode, setStorageMode] = useState<"supabase" | "local-server">(
-    "supabase"
-  );
-  const [isLoadingTable, setIsLoadingTable] = useState(true);
+export default function BlundersligaLandingPage() {
   const [isAdmin, setIsAdmin] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [managerTeam, setManagerTeam] = useState<string | null>(null);
+  const [standings, setStandings] = useState<TeamStanding[]>([]);
+  const [wallets, setWallets] = useState<ManagerWalletAccount[]>([]);
+  const [auctions, setAuctions] = useState<BiddingAuctionItem[]>([]);
+  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function fetchCurrentTable() {
-      let adminFlag = false;
+    let active = true;
+    async function loadLandingData() {
       try {
-        const authRes = await fetch("/api/auth", { cache: "no-store" });
+        const [authRes, mgrRes, tableRes, bidRes] = await Promise.all([
+          fetch("/api/auth", { cache: "no-store" }),
+          fetch("/api/manager-auth", { cache: "no-store" }),
+          fetch("/api/table", { cache: "no-store" }),
+          fetch("/api/bidding", { cache: "no-store" }),
+        ]);
+
+        if (!active) return;
+
         if (authRes.ok) {
-          const authData = await authRes.json();
-          adminFlag = Boolean(authData.isAdmin);
-          setIsAdmin(adminFlag);
+          const a = await authRes.json();
+          setIsAdmin(Boolean(a.isAdmin));
+        }
+        if (mgrRes.ok) {
+          const m = await mgrRes.json();
+          setManagerTeam(m.managerTeam || null);
+        }
+        if (tableRes.ok) {
+          const t = await tableRes.json();
+          setStandings(Array.isArray(t.standings) ? t.standings : []);
+        }
+        if (bidRes.ok) {
+          const b = await bidRes.json();
+          setWallets(Array.isArray(b.wallets) ? b.wallets : []);
+          setAuctions(Array.isArray(b.auctions) ? b.auctions : []);
+          setTransactions(Array.isArray(b.transactions) ? b.transactions : []);
         }
       } catch {
-        setIsAdmin(false);
+        // Keep graceful defaults
       } finally {
-        setAuthChecked(true);
-      }
-
-      try {
-        const res = await fetch("/api/table", { cache: "no-store" });
-        if (res.ok) {
-          const data = await safeParseJson<{
-            standings?: TeamStanding[];
-            recentMatches?: MatchRecord[];
-            storageMode?: "supabase" | "local-server";
-          }>(res);
-          const serverStandings = data.standings ?? [];
-          if (data.storageMode) setStorageMode(data.storageMode);
-
-          if (serverStandings.length > 0) {
-            setStandings(serverStandings);
-            saveBackupTableStateToSession({
-              standings: serverStandings,
-              recentMatches: data.recentMatches ?? [],
-            });
-          } else {
-            const backup = loadBackupTableStateFromSession();
-            if (backup && backup.standings.length > 0) {
-              setStandings(backup.standings);
-              // Auto-sync back to server only when authenticated as admin
-              if (adminFlag) {
-                fetch("/api/table", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "sync_backup",
-                    backupState: {
-                      standings: backup.standings,
-                      recentMatches: backup.recentMatches,
-                      teamLogos: backup.teamLogos,
-                    },
-                  }),
-                }).catch(() => {});
-              }
-            }
-          }
-        }
-      } catch {
-        // Ignore initial fetch errors on home page
-      } finally {
-        setIsLoadingTable(false);
+        if (active) setLoading(false);
       }
     }
-    fetchCurrentTable();
+    loadLandingData();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  function handleFilesSelection(fileList: FileList | File[] | null) {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+  const liveAuctionsCount = useMemo(
+    () => auctions.filter((a) => a.status === "active").length,
+    [auctions]
+  );
+  const awaitingCount = useMemo(
+    () => auctions.filter((a) => a.status === "awaiting_approval").length,
+    [auctions]
+  );
+  const latestBought = useMemo(
+    () =>
+      transactions.filter(
+        (tx) =>
+          (tx.type === "auction_sold" || tx.type === "release_clause") &&
+          Boolean(tx.toTeam)
+      ),
+    [transactions]
+  );
+  const totalPlayers = useMemo(
+    () => wallets.reduce((sum, w) => sum + w.playerCount, 0),
+    [wallets]
+  );
+  const tableLeader = standings[0] ?? null;
 
-    if (!fileList || fileList.length === 0) {
-      return;
-    }
-
-    const incoming = Array.from(fileList);
-    const validNewItems: SelectedScreenshotItem[] = [];
-
-    for (const file of incoming) {
-      if (!ACCEPTED_MIME_TYPES.includes(file.type.toLowerCase())) {
-        setErrorMsg(
-          `Invalid file format (${file.type || "unknown"}) for "${file.name}". Please upload JPG, JPEG, PNG, or WebP screenshots.`
-        );
-        return;
-      }
-
-      if (file.size > 10 * 1024 * 1024) {
-        setErrorMsg(
-          `File "${file.name}" exceeds 10MB. Please choose smaller screenshots.`
-        );
-        return;
-      }
-
-      validNewItems.push({
-        file,
-        previewUrl: URL.createObjectURL(file),
-      });
-    }
-
-    setSelectedItems((prev) => [...prev, ...validNewItems]);
-  }
-
-  function handleRemoveItem(index: number) {
-    setSelectedItems((prev) => {
-      const target = prev[index];
-      if (target?.previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((_, idx) => idx !== index);
-    });
-  }
-
-  function handleClearAll() {
-    selectedItems.forEach((item) => {
-      if (item.previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(item.previewUrl);
-      }
-    });
-    setSelectedItems([]);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-  }
-
-  async function handleLoadSampleScreenshot(type: "table" | "match") {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      const res = await fetch(`/api/sample-screenshot?type=${type}`);
-      if (!res.ok) throw new Error("Failed to generate sample screenshot.");
-      const blob = await res.blob();
-      const fileName =
-        type === "table"
-          ? "sample-points-table.png"
-          : "sample-match-result.png";
-      const file = new File([blob], fileName, { type: "image/png" });
-      handleFilesSelection([file]);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Could not load sample screenshot."
-      );
-    }
-  }
-
-  async function handleUploadAndExtract() {
-    if (selectedItems.length === 0) {
-      setErrorMsg("Please select at least one screenshot image first.");
-      return;
-    }
-
-    setIsExtracting(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    try {
-      const formData = new FormData();
-      for (const item of selectedItems) {
-        formData.append("files", item.file);
-      }
-
-      const knownTeamsList = Array.from(
-        new Set(
-          standings
-            .map((s) => s.team.trim())
-            .filter(Boolean)
-        )
-      );
-      if (knownTeamsList.length > 0) {
-        formData.append("knownTeams", JSON.stringify(knownTeamsList));
-      }
-
-      const res = await fetch("/api/extract", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await safeParseJson<{
-        error?: string;
-        extraction?: ExtractionResult;
-        extractions?: ExtractionResult[];
-      }>(res);
-
-      if (!res.ok) {
-        throw new Error(
-          data.error || "Failed to extract data from screenshot(s)."
-        );
-      }
-
-      const extractions = Array.isArray(data.extractions)
-        ? data.extractions
-        : data.extraction
-        ? [data.extraction]
-        : [];
-
-      savePendingExtractionsToSession(extractions);
-
-      const ids = extractions
-        .map((e: { screenshotId?: string }) => e.screenshotId)
-        .filter((x): x is string => Boolean(x));
-
-      setSuccessMsg(
-        `Extracted ${extractions.length} screenshot(s)! Redirecting to Extracted Data Review...`
-      );
-
-      if (ids.length > 1) {
-        router.push(`/review?ids=${encodeURIComponent(ids.join(","))}`);
-      } else if (ids.length === 1) {
-        router.push(`/review?id=${encodeURIComponent(ids[0])}`);
-      } else {
-        router.push("/review");
-      }
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "An unexpected error occurred during screenshot extraction."
-      );
-    } finally {
-      setIsExtracting(false);
-    }
-  }
+  const featureCards = [
+    {
+      href: "/account",
+      title: "সবার আলাদা অ্যাকাউন্ট",
+      subtitle: managerTeam
+        ? `লগইনকৃত: ${managerTeam}`
+        : "নিজের ক্লাব অ্যাকাউন্টে লগইন করুন",
+      desc: "প্রতিটি ম্যানেজারের নিজস্ব ওয়ালেট, স্কোয়াড রোস্টার, ট্রান্সফার হিস্ট্রি ও PIN সিকিউরিটি।",
+      icon: UserCircle2,
+      accent: "from-sky-500/25 via-emerald-500/15 to-[#0b1322]",
+      border: "border-sky-400/40 hover:border-sky-300",
+      iconBg: "bg-sky-500/20 text-sky-300 border-sky-400/40",
+    },
+    {
+      href: "/bidding",
+      title: "লাইভ বিডিং রুম",
+      subtitle:
+        liveAuctionsCount > 0
+          ? `${liveAuctionsCount}টি লাইভ অকশন চলছে`
+          : "রিয়েল-টাইম অকশন ও ওয়ালেট",
+      desc: "নিজের ভেরিফায়েড অ্যাকাউন্ট ব্যালেন্স অনুযায়ী লাইভ বিড করুন; 150% RC ও 20M রিলিজ রুলসহ।",
+      icon: Gavel,
+      accent: "from-amber-500/25 via-orange-500/10 to-[#0b1322]",
+      border: "border-amber-400/40 hover:border-amber-300",
+      iconBg: "bg-amber-500/20 text-amber-300 border-amber-400/40",
+    },
+    {
+      href: "/bidding?view=bought",
+      title: "সর্বশেষ কেনা প্লেয়ার",
+      subtitle: `${latestBought.length}টি কনফার্মড ট্রান্সফার`,
+      desc: "পাবলিক ভিউয়ার বোর্ড — কোন দল কাকে কত দামে কিনেছে ও নতুন 150% RC সবাই লাইভ দেখতে পারবে।",
+      icon: ShoppingBag,
+      accent: "from-emerald-500/25 via-teal-500/10 to-[#0b1322]",
+      border: "border-emerald-400/40 hover:border-emerald-300",
+      iconBg: "bg-emerald-500/20 text-emerald-300 border-emerald-400/40",
+    },
+    {
+      href: "/squads",
+      title: "লাইভ ক্লাব স্কোয়াডস",
+      subtitle: `${wallets.length || 11}টি দল • ${totalPlayers || 265} প্লেয়ার`,
+      desc: "গুগল শিট ও লাইভ ট্রান্সফার সিঙ্ক করা প্রতিটি দলের ফুল স্কোয়াড, দাম ও 150% RC।",
+      icon: Users,
+      accent: "from-teal-500/20 via-cyan-500/10 to-[#0b1322]",
+      border: "border-teal-400/35 hover:border-teal-300",
+      iconBg: "bg-teal-500/20 text-teal-300 border-teal-400/40",
+    },
+    {
+      href: "/table",
+      title: "অফিসিয়াল পয়েন্ট টেবিল",
+      subtitle: tableLeader
+        ? `শীর্ষে: ${tableLeader.team} (${tableLeader.Pts} pts)`
+        : "লাইভ স্ট্যান্ডিংস ও ফর্ম",
+      desc: "প্রতিটি ম্যাচের পর অটো-আপডেট হওয়া পয়েন্ট টেবিল, গোল ডিফারেন্স ও WhatsApp শেয়ার।",
+      icon: Table2,
+      accent: "from-indigo-500/20 via-blue-500/10 to-[#0b1322]",
+      border: "border-indigo-400/35 hover:border-indigo-300",
+      iconBg: "bg-indigo-500/20 text-indigo-300 border-indigo-400/40",
+    },
+    {
+      href: "/fixtures",
+      title: "ফিক্সচার ও রোডম্যাপ",
+      subtitle: "ম্যাচ শিডিউল ও টুর্নামেন্ট ট্র্যাক",
+      desc: "রাউন্ড-রবিন ফিক্সচার, ম্যাচ রেজাল্ট ও ফিফা রোডম্যাপ এক জায়গায়।",
+      icon: Calendar,
+      accent: "from-purple-500/20 via-fuchsia-500/10 to-[#0b1322]",
+      border: "border-purple-400/35 hover:border-purple-300",
+      iconBg: "bg-purple-500/20 text-purple-300 border-purple-400/40",
+    },
+  ];
 
   return (
-    <div className="space-y-10">
-      {/* Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl border border-amber-500/40 bg-gradient-to-br from-[#0c261b]/90 via-[#081710]/95 to-[#050e09]/95 p-6 sm:p-8 shadow-[0_0_50px_-12px_rgba(16,185,129,0.25)] backdrop-blur-xl">
+    <div className="space-y-8 pb-12">
+      {/* HERO SECTION */}
+      <section className="relative overflow-hidden rounded-3xl border border-amber-500/40 bg-gradient-to-br from-[#0c261b]/95 via-[#091620]/95 to-[#060b14]/95 p-6 sm:p-9 shadow-[0_0_60px_-15px_rgba(16,185,129,0.3)]">
         <div
           className="absolute inset-0 bg-cover bg-[position:85%_20%] opacity-25 pointer-events-none"
           style={{ backgroundImage: "url('/blundersliga-founder.jpg')" }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#06100b] via-[#06100b]/80 to-[#06100b]/50 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#050d0a] via-[#061015]/85 to-[#050d0a]/50 pointer-events-none" />
 
-        <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-6">
-          {/* Left Column: Info & Action */}
-          <div className="max-w-xl space-y-3.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/50 bg-amber-500/15 px-3.5 py-1 text-xs font-bold text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.25)]">
-              <Sparkles className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
-              <span>Honour &bull; Vision &bull; Legacy</span>
+        <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-7">
+          <div className="max-w-2xl space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-300">
+                <Sparkles className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
+                <span>Honour &bull; Vision &bull; Legacy</span>
+              </span>
+              {liveAuctionsCount > 0 && (
+                <Link
+                  href="/bidding"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/50 bg-rose-500/20 px-3 py-1 text-xs font-black text-rose-200 animate-pulse"
+                >
+                  <Flame className="h-3.5 w-3.5 text-rose-400" />
+                  <span>{liveAuctionsCount} LIVE BIDDING</span>
+                </Link>
+              )}
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl drop-shadow-[0_2px_15px_rgba(0,0,0,0.8)]">
-              Blunders<span className="bg-gradient-to-r from-emerald-400 to-teal-300 bg-clip-text text-transparent">liga</span>
+
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-white drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]">
+              Blunders
+              <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300 bg-clip-text text-transparent">
+                liga
+              </span>
             </h1>
-            <p className="text-sm leading-relaxed text-emerald-100/90 sm:text-base">
-              Upload one or multiple <strong className="text-white">match score screenshots</strong> or an{" "}
-              <strong className="text-white">existing points table screenshot</strong>.
-              Review and verify the extracted data before creating or updating the standings.
+
+            <p className="text-sm sm:text-base leading-relaxed text-slate-200/90 max-w-xl">
+              অফিসিয়াল ফুটবল টুর্নামেন্ট ট্র্যাকার, লাইভ পয়েন্ট টেবিল, স্কোয়াড মার্কেট এবং{" "}
+              <strong className="text-emerald-300">প্রতিটি দলের নিজস্ব বিড অ্যাকাউন্ট পোর্টাল</strong>।
+              নিজের ক্লাব অ্যাকাউন্টে লগইন করে ওয়ালেট ব্যালেন্স দেখুন এবং লাইভ বিডিংয়ে অংশ নিন।
             </p>
-            <div className="pt-2 flex flex-wrap gap-2.5">
+
+            {/* Primary CTAs */}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <Link
+                href="/account"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-5 py-3 text-sm font-black text-slate-950 transition shadow-lg shadow-emerald-500/30"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>
+                  {managerTeam
+                    ? `আমার অ্যাকাউন্ট (${managerTeam})`
+                    : "নিজের অ্যাকাউন্টে লগইন করুন"}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+
+              <Link
+                href="/bidding"
+                className="inline-flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 px-5 py-3 text-sm font-extrabold text-amber-200 transition"
+              >
+                <Gavel className="h-4 w-4" />
+                <span>লাইভ বিডিং রুম</span>
+              </Link>
+
               <Link
                 href="/table"
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/60 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-5 py-2.5 text-sm font-extrabold text-slate-950 transition shadow-[0_0_20px_rgba(16,185,129,0.4)] hover:scale-105 duration-200"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 hover:bg-slate-800 px-4 py-3 text-sm font-bold text-slate-200 transition"
               >
-                <Table2 className="h-4 w-4" />
-                <span>View Points Table ({standings.length})</span>
+                <Table2 className="h-4 w-4 text-emerald-400" />
+                <span>পয়েন্ট টেবিল</span>
               </Link>
-              <Link
-                href="/fixtures"
-                className="inline-flex items-center gap-2 rounded-xl border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 px-5 py-2.5 text-sm font-bold text-amber-300 transition shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:scale-105 duration-200"
-              >
-                <Calendar className="h-4 w-4" />
-                <span>ফিক্সচার ও শিডিউল</span>
-              </Link>
-              <Link
-                href="/roadmap"
-                className="inline-flex items-center gap-2 rounded-xl border border-amber-500/50 bg-gradient-to-r from-amber-500/20 to-yellow-500/20 hover:from-amber-500/30 hover:to-yellow-500/30 px-5 py-2.5 text-sm font-bold text-amber-300 transition shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:scale-105 duration-200"
-              >
-                <TrendingUp className="h-4 w-4" />
-                <span>ফিফা রোডম্যাপ</span>
-              </Link>
-              <Link
-                href="/squads"
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/20 hover:bg-emerald-500/30 px-5 py-2.5 text-sm font-bold text-emerald-300 transition shadow-[0_0_15px_rgba(16,185,129,0.2)] hover:scale-105 duration-200"
-              >
-                <Users className="h-4 w-4" />
-                <span>স্কোয়াড প্রিভিউ</span>
-              </Link>
+
+              {isAdmin && (
+                <>
+                  <Link
+                    href="/admin"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-950/60 hover:bg-emerald-900/60 px-4 py-3 text-xs font-black text-emerald-300 transition"
+                  >
+                    <Shield className="h-4 w-4" />
+                    <span>Admin Panel</span>
+                    {awaitingCount > 0 && (
+                      <span className="rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-black">
+                        {awaitingCount}
+                      </span>
+                    )}
+                  </Link>
+                  <Link
+                    href="/upload"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-950/50 hover:bg-sky-900/60 px-4 py-3 text-xs font-bold text-sky-300 transition"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>Upload Screenshot</span>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Right Column: Prominent Founder Portrait */}
+          {/* Right: Founder Portrait Card */}
           <div className="relative flex-shrink-0 group w-full lg:w-auto flex justify-center">
             <div className="absolute -inset-1 rounded-2xl bg-gradient-to-r from-amber-500/40 to-emerald-500/40 opacity-70 blur-md group-hover:opacity-100 transition duration-500" />
-            <div className="relative rounded-2xl overflow-hidden border-2 border-amber-400/60 shadow-[0_0_30px_rgba(245,158,11,0.3)] bg-black/80 max-w-sm sm:max-w-md w-full">
+            <div className="relative rounded-2xl overflow-hidden border-2 border-amber-400/60 shadow-[0_0_30px_rgba(245,158,11,0.3)] bg-black/80 max-w-sm w-full">
               <img
                 src="/blundersliga-founder.jpg"
                 alt="Founder of Blundersliga"
-                className="w-full h-52 sm:h-64 object-cover object-[75%_20%] group-hover:scale-105 transition duration-500"
+                className="w-full h-56 sm:h-64 object-cover object-[75%_20%] group-hover:scale-105 transition duration-500"
               />
-              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-3 pt-6 text-center">
-                <p className="text-xs font-bold tracking-widest text-amber-300 uppercase drop-shadow-[0_0_8px_rgba(245,158,11,0.6)]">Founder of Blundersliga</p>
-                <p className="text-[10px] text-amber-100/80 tracking-wider">Honour &bull; Vision &bull; Legacy</p>
+              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent p-3.5 pt-8 text-center">
+                <p className="text-xs font-extrabold tracking-widest text-amber-300 uppercase">
+                  Founder of Blundersliga
+                </p>
+                <p className="text-[10px] text-amber-100/80 tracking-wider">
+                  Honour &bull; Vision &bull; Legacy
+                </p>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Live KPI Strip */}
+        <div className="relative z-10 mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3 pt-5 border-t border-white/10">
+          <div className="rounded-2xl border border-slate-800/90 bg-[#070d18]/80 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              ক্লাব ও অ্যাকাউন্ট
+            </p>
+            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+              {wallets.length || 11}{" "}
+              <span className="text-xs font-bold text-emerald-400">
+                Teams ({totalPlayers || 265}P)
+              </span>
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-800/90 bg-[#070d18]/80 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              লাইভ বিডিং
+            </p>
+            <p className="text-xl sm:text-2xl font-black text-amber-300 mt-0.5 tabular-nums">
+              {liveAuctionsCount}{" "}
+              <span className="text-xs font-bold text-slate-400">
+                Active {awaitingCount > 0 ? `• ${awaitingCount} Pending` : ""}
+              </span>
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-800/90 bg-[#070d18]/80 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              কেনা প্লেয়ার (Viewer)
+            </p>
+            <p className="text-xl sm:text-2xl font-black text-emerald-300 mt-0.5 tabular-nums">
+              {latestBought.length}{" "}
+              <span className="text-xs font-bold text-slate-400">Transfers</span>
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-800/90 bg-[#070d18]/80 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              টেবিল লিডার (#1)
+            </p>
+            <p className="text-base sm:text-lg font-black text-white mt-1 truncate">
+              {tableLeader
+                ? `${tableLeader.team} (${tableLeader.Pts} pts)`
+                : "Blundersliga Live"}
+            </p>
           </div>
         </div>
       </section>
 
-      {/* Main Upload & Preview Section (Admin Only) */}
-      {authChecked && !isAdmin ? (
-        <section className="rounded-3xl border border-indigo-500/30 bg-[#0b1320]/85 p-6 sm:p-8 text-center space-y-4 backdrop-blur-xl shadow-xl">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-300">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg sm:text-xl font-extrabold text-white">
-              অ্যাডমিন প্যানেল — স্ক্রিনশট আপলোড সংরক্ষিত
+      {/* INDIVIDUAL MANAGER ACCOUNTS DIRECTORY */}
+      <section className="rounded-3xl border border-sky-500/30 bg-[#0a1220]/90 p-5 sm:p-6 shadow-2xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-black text-sky-300">
+              <KeyRound className="h-3 w-3" />
+              <span>INDIVIDUAL MANAGER ACCOUNTS</span>
+            </div>
+            <h2 className="text-lg sm:text-xl font-black text-white">
+              প্রতিটি দলের আলাদা অ্যাকাউন্ট — আপনার ক্লাব সিলেক্ট করে লগইন করুন
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto">
-              অংশগ্রহণকারীরা (Viewers) পয়েন্ট টেবিল, ফিক্সচার, রোডম্যাপ এবং স্কোয়াড দেখতে পারবেন। নতুন ম্যাচের স্ক্রিনশট আপলোড করতে অ্যাডমিন লগইন করুন।
+            <p className="text-xs text-slate-400">
+              প্রতিটি ম্যানেজারের নিজস্ব ড্যাশবোর্ড, লাইভ ওয়ালেট ব্যালেন্স, স্কোয়াড লিস্ট এবং বিড করার ক্ষমতা রয়েছে।
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => setShowAuthModal(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-400 hover:to-blue-500 px-5 py-2.5 text-sm font-bold text-white transition cursor-pointer shadow-lg shadow-indigo-500/25"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              <span>অ্যাডমিন লগইন করুন</span>
-            </button>
-            <Link
-              href="/table"
-              className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-5 py-2.5 text-sm font-bold text-emerald-300 transition"
-            >
-              <Table2 className="h-4 w-4" />
-              <span>পয়েন্ট টেবিল দেখুন</span>
-            </Link>
-          </div>
-        </section>
-      ) : isAdmin ? (
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Left: Upload Interface */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="rounded-3xl border border-emerald-500/20 bg-[#08150f]/80 p-6 sm:p-7 shadow-2xl backdrop-blur-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div>
-                <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 text-xs font-black">1</span>
-                  Upload Football Screenshot(s)
-                </h2>
-                <p className="text-xs text-emerald-200/65 pl-8">
-                  Select 1 or multiple JPG, JPEG, PNG, WebP images (max 10MB each)
-                </p>
-              </div>
 
-              {/* Sample PNG Generators for instant testing */}
-              <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
-                <button
-                  type="button"
-                  onClick={() => handleLoadSampleScreenshot("table")}
-                  className="rounded-xl border border-emerald-500/30 bg-emerald-950/60 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:border-emerald-400 transition cursor-pointer shadow-sm"
-                >
-                  + Sample Table PNG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLoadSampleScreenshot("match")}
-                  className="rounded-xl border border-emerald-500/30 bg-emerald-950/60 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:border-emerald-400 transition cursor-pointer shadow-sm"
-                >
-                  + Sample Match PNG
-                </button>
-              </div>
-            </div>
-
-            {/* Drag & Drop Zone */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                handleFilesSelection(e.dataTransfer.files);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-300 ${
-                isDragging
-                  ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_30px_rgba(16,185,129,0.3)] scale-[1.01]"
-                  : selectedItems.length > 0
-                  ? "border-emerald-500/60 bg-emerald-950/40 shadow-inner"
-                  : "border-emerald-500/30 bg-[#050e09]/90 hover:border-emerald-400/60 hover:bg-emerald-950/30 hover:shadow-[0_0_25px_rgba(16,185,129,0.15)]"
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  handleFilesSelection(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-
-              <div className="mb-3.5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-400/40 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)] group-hover:scale-110 group-hover:border-emerald-300 transition duration-300">
-                <Upload className="h-7 w-7 drop-shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
-              </div>
-
-              {selectedItems.length > 0 ? (
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)]">
-                    {selectedItems.length} screenshot(s) selected for extraction
-                  </p>
-                  <p className="text-xs text-emerald-200/60">
-                    Click or drop additional screenshots to add more to this batch
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-white">
-                    Click to select one or multiple screenshots, or drag &amp; drop here
-                  </p>
-                  <p className="text-xs text-emerald-200/60">
-                    Supports eFootball / EA FC Match Results, Scoreboards, and Full Points Tables
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Error Alert */}
-            {errorMsg && (
-              <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-950/40 p-3.5 text-xs sm:text-sm text-rose-200">
-                <AlertCircle className="h-5 w-5 shrink-0 text-rose-400" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {/* Success Alert */}
-            {successMsg && (
-              <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-3.5 text-xs sm:text-sm text-emerald-200">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
-                <span>{successMsg}</span>
-              </div>
-            )}
-
-            {/* Submit Button */}
-            <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-emerald-200/65">
-                <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>
-                  Review &amp; edit every extracted screenshot before updating the table.
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={selectedItems.length === 0 || isExtracting}
-                onClick={handleUploadAndExtract}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-              >
-                {isExtracting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>
-                      Extracting {selectedItems.length} Screenshot(s)...
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      Extract Data &amp; Review
-                      {selectedItems.length > 1
-                        ? ` (${selectedItems.length})`
-                        : ""}
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* How It Works Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-emerald-900/60 bg-[#0b1b14]/70 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                Option A: Match Result Screenshot(s)
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-emerald-100/75">
-                Upload 1 or multiple match results at once. Extracts teams &amp; scores, lets you review each match, and updates Played, W/D/L, GF, GA, GD, and Points while blocking duplicates.
-              </p>
-            </div>
-            <div className="rounded-2xl border border-emerald-900/60 bg-[#0b1b14]/70 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                Option B: Points Table Screenshot
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-emerald-100/75">
-                Extracts team names and displayed statistics (P, W, D, L, GF, GA, GD, Pts) to initialize the table without inventing missing match results.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Live Screenshot Preview Panel */}
-        <div className="lg:col-span-5">
-          <div className="flex h-full flex-col rounded-2xl border border-emerald-800/60 bg-[#0b1b14]/90 p-6 shadow-xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <FileImage className="h-4 w-4 text-emerald-400" />
-                <span>
-                  Screenshot Preview{" "}
-                  {selectedItems.length > 0 ? `(${selectedItems.length})` : ""}
-                </span>
-              </h2>
-              {selectedItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearAll}
-                  className="text-xs text-rose-300 hover:text-rose-200 underline cursor-pointer"
-                >
-                  Clear all
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-emerald-900/70 bg-[#060f0b] p-3 min-h-[240px]">
-              {selectedItems.length > 0 ? (
-                <div className="grid w-full grid-cols-1 gap-3 max-h-80 overflow-y-auto p-1 sm:grid-cols-2">
-                  {selectedItems.map((item, idx) => (
-                    <div
-                      key={`${item.file.name}-${idx}`}
-                      className="relative group rounded-lg border border-emerald-800/70 bg-[#0b1b14] p-2 flex flex-col items-center"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(idx)}
-                        className="absolute right-1.5 top-1.5 rounded-full bg-slate-950/80 p-1 text-rose-300 hover:bg-rose-600 hover:text-white transition cursor-pointer"
-                        title="Remove screenshot"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={item.previewUrl}
-                        alt={item.file.name}
-                        className="h-28 w-full rounded object-contain bg-black/40"
-                      />
-                      <p className="mt-1.5 w-full truncate text-center text-[11px] font-medium text-emerald-100">
-                        {item.file.name}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center text-center p-6 text-emerald-200/45">
-                  <ImageIcon className="h-10 w-10 mb-2 opacity-60" />
-                  <p className="text-xs font-medium">
-                    No screenshots selected yet
-                  </p>
-                  <p className="mt-1 text-[11px] text-emerald-200/35">
-                    Select one or multiple images to preview them here.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-      ) : null}
-
-      <AdminAuthModal
-        isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onSuccess={() => {
-          setIsAdmin(true);
-          window.location.reload();
-        }}
-      />
-
-      {/* Current Standings Preview Section */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xl font-bold text-white">
-              Current Points Table
-            </h2>
-            <p className="text-xs text-emerald-200/60">
-              {storageMode === "supabase"
-                ? "Connected to Supabase PostgreSQL & Storage"
-                : "Persisted on Server Database (Configure .env.local to connect Supabase Cloud)"}
-            </p>
-          </div>
           <Link
-            href="/table"
-            className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"
+            href="/account"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 px-4 py-2 text-xs font-black text-slate-950 transition shrink-0"
           >
-            <span>Open Full Points Table Page</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            <UserCircle2 className="h-4 w-4" />
+            <span>{managerTeam ? "আমার ড্যাশবোর্ড" : "অ্যাকাউন্ট পোর্টাল"}</span>
           </Link>
         </div>
 
-        {isLoadingTable ? (
-          <div className="flex items-center justify-center rounded-2xl border border-emerald-900/60 bg-[#0b1b14]/70 p-10 text-sm text-emerald-200/70">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-emerald-400" />
-            <span>Loading points table...</span>
+        {loading && wallets.length === 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-28 rounded-2xl border border-slate-800 bg-slate-900/50 animate-pulse"
+              />
+            ))}
           </div>
         ) : (
-          <StandingsTable standings={standings} compact />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {wallets.map((w) => {
+              const isMine = managerTeam === w.team;
+              const atMin = w.playerCount <= MIN_SQUAD_PLAYERS;
+              return (
+                <Link
+                  key={w.id}
+                  href={`/account?team=${encodeURIComponent(w.team)}`}
+                  className={`group rounded-2xl border p-4 transition-all flex flex-col justify-between gap-3 ${
+                    isMine
+                      ? "border-emerald-400 bg-gradient-to-br from-emerald-500/20 via-teal-500/10 to-[#0a1322] shadow-[0_0_24px_-6px_rgba(16,185,129,0.45)]"
+                      : "border-slate-800 bg-[#070d18]/90 hover:border-sky-400/50 hover:bg-[#0b1526]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-white truncate group-hover:text-emerald-300 transition">
+                        {w.team}
+                      </p>
+                      <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
+                        {isMine ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
+                            <CheckCircle2 className="h-3 w-3" />
+                            লগইনকৃত অ্যাকাউন্ট
+                          </span>
+                        ) : (
+                          <span>Manager Account</span>
+                        )}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums shrink-0 ${
+                        atMin
+                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                          : "bg-slate-800 text-slate-300"
+                      }`}
+                    >
+                      {w.playerCount}P
+                    </span>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2 pt-1 border-t border-slate-800/80">
+                    <div>
+                      <p className="text-[10px] text-slate-400 flex items-center gap-1">
+                        <Wallet className="h-3 w-3 text-emerald-400" />
+                        <span>Live Balance</span>
+                      </p>
+                      <p className="text-lg font-mono font-black text-emerald-300 tabular-nums">
+                        {w.liveBalance}M
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 group-hover:border-sky-400/60 group-hover:text-sky-300 px-2.5 py-1 text-[11px] font-bold text-slate-300 transition">
+                      <span>{isMine ? "Open" : "Login"}</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
         )}
       </section>
+
+      {/* FEATURE NAVIGATION GRID */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+            <Trophy className="h-5 w-5 text-amber-400" />
+            <span>টুর্নামেন্ট হাব — এক ক্লিকে সবকিছু</span>
+          </h2>
+          <Link
+            href="/roadmap"
+            className="text-xs font-bold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"
+          >
+            <TrendingUp className="h-3.5 w-3.5" />
+            <span>ফিফা রোডম্যাপ →</span>
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {featureCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <Link
+                key={card.href}
+                href={card.href}
+                className={`group rounded-3xl border bg-gradient-to-br p-5 transition-all shadow-xl flex flex-col justify-between gap-3 ${card.accent} ${card.border}`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl border ${card.iconBg}`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-slate-500 group-hover:text-white group-hover:translate-x-1 transition" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-white">
+                      {card.title}
+                    </h3>
+                    <p className="text-[11px] font-bold text-emerald-300/90 mt-0.5">
+                      {card.subtitle}
+                    </p>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    {card.desc}
+                  </p>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* LATEST BOUGHT PLAYERS MINI-SHOWCASE (if any) */}
+      {latestBought.length > 0 && (
+        <section className="rounded-3xl border border-emerald-500/30 bg-[#091420]/90 p-5 shadow-xl space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+              <ShoppingBag className="h-5 w-5 text-emerald-400" />
+              <span>সর্বশেষ কেনা প্লেয়ার ({latestBought.length})</span>
+            </h2>
+            <Link
+              href="/bidding?view=bought"
+              className="text-xs font-bold text-emerald-300 hover:text-emerald-200"
+            >
+              সব দেখুন →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {latestBought.slice(0, 3).map((tx) => (
+              <div
+                key={tx.id}
+                className="rounded-2xl border border-slate-800 bg-[#070c16] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-white truncate">
+                    {tx.playerName}{" "}
+                    <span className="text-[10px] text-slate-400">
+                      ({tx.position})
+                    </span>
+                  </p>
+                  <p className="text-xs font-bold text-emerald-300 truncate">
+                    → {tx.toTeam}
+                  </p>
+                  <p className="text-[10px] text-slate-400 truncate">
+                    From: {tx.fromTeam || "Free Agent"}
+                  </p>
+                </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <p className="text-base font-mono font-black text-white">
+                    {tx.amount}M
+                  </p>
+                  <p className="text-[10px] font-bold text-amber-300">
+                    RC 150%: {tx.newReleaseClause ?? Math.round(tx.amount * 1.5)}M
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* LIVE STANDINGS PREVIEW */}
+      {standings.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-black text-white flex items-center gap-2">
+              <Table2 className="h-5 w-5 text-emerald-400" />
+              <span>লাইভ পয়েন্ট টেবিল প্রিভিউ</span>
+            </h2>
+            <Link
+              href="/table"
+              className="text-xs font-bold text-emerald-400 hover:text-emerald-300"
+            >
+              ফুল টেবিল দেখুন →
+            </Link>
+          </div>
+          <StandingsTable standings={standings.slice(0, 6)} compact />
+        </section>
+      )}
     </div>
   );
 }

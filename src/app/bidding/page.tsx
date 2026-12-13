@@ -1183,6 +1183,54 @@ function BiddingRoomContent() {
             </div>
           </div>
 
+          {/* Smart Market Summary Strip */}
+          {latestBoughtPlayers.length > 0 && (() => {
+            const totalVol = latestBoughtPlayers.reduce((s, t) => s + t.amount, 0);
+            const topDeal = [...latestBoughtPlayers].sort((a, b) => b.amount - a.amount)[0];
+            const buyerCounts = new Map<string, number>();
+            for (const t of latestBoughtPlayers) {
+              if (t.toTeam) {
+                buyerCounts.set(t.toTeam, (buyerCounts.get(t.toTeam) ?? 0) + 1);
+              }
+            }
+            const topBuyer = [...buyerCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5">
+                  <p className="text-[10px] font-bold text-amber-300/80 uppercase">
+                    সবচেয়ে দামি সাইনিং (Top Deal)
+                  </p>
+                  <p className="text-xs sm:text-sm font-black text-white truncate mt-0.5">
+                    {topDeal.playerName} →{" "}
+                    <span className="text-amber-300">{topDeal.amount}M</span>{" "}
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      ({topDeal.toTeam})
+                    </span>
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 px-3.5 py-2.5">
+                  <p className="text-[10px] font-bold text-emerald-300/80 uppercase">
+                    মোট ট্রান্সফার ভলিউম
+                  </p>
+                  <p className="text-xs sm:text-sm font-mono font-black text-emerald-300 mt-0.5 tabular-nums">
+                    {totalVol}M{" "}
+                    <span className="text-[11px] font-sans font-semibold text-slate-400">
+                      ({latestBoughtPlayers.length} Players)
+                    </span>
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-sky-500/30 bg-sky-950/20 px-3.5 py-2.5">
+                  <p className="text-[10px] font-bold text-sky-300/80 uppercase">
+                    সর্বোচ্চ ক্রেতা দল (Top Buyer)
+                  </p>
+                  <p className="text-xs sm:text-sm font-black text-white truncate mt-0.5">
+                    {topBuyer ? `${topBuyer[0]} (${topBuyer[1]} জন)` : "—"}
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
+
           {latestBoughtPlayers.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-[#070c16]/80 p-8 text-center space-y-1.5">
               <ShoppingBag className="h-9 w-9 text-slate-600 mx-auto" />
@@ -2099,6 +2147,32 @@ function BiddingRoomContent() {
                 Boolean(currentBidderChoice) &&
                 auction.fromTeam?.toLowerCase() ===
                   currentBidderChoice.toLowerCase();
+              const isLeading =
+                Boolean(currentBidderChoice) &&
+                Boolean(auction.highestBidder) &&
+                auction.highestBidder?.toLowerCase() ===
+                  currentBidderChoice.toLowerCase();
+              const wasOutbid =
+                !isLeading &&
+                Boolean(currentBidderChoice) &&
+                auction.bids.some(
+                  (b) =>
+                    b.bidderTeam.toLowerCase() ===
+                    currentBidderChoice.toLowerCase()
+                );
+              const uniqueBidders = new Set(
+                auction.bids.map((b) => b.bidderTeam.toLowerCase())
+              ).size;
+              const isHotWar = auction.bids.length >= 4 || uniqueBidders >= 3;
+              const projectedRemaining =
+                selectedWalletObj !== undefined
+                  ? selectedWalletObj.liveBalance - enteredNum
+                  : null;
+              const isHighSpendWarning =
+                !isOverBalance &&
+                selectedWalletObj !== undefined &&
+                selectedWalletObj.liveBalance > 0 &&
+                enteredNum / selectedWalletObj.liveBalance >= 0.8;
 
               return (
                 <div
@@ -2106,13 +2180,15 @@ function BiddingRoomContent() {
                   className={`rounded-3xl border p-5 shadow-2xl backdrop-blur-xl space-y-4 transition ${
                     isUrgent
                       ? "border-rose-500/70 bg-gradient-to-br from-[#230c14]/95 to-[#0b1120]/95"
+                      : isLeading
+                      ? "border-emerald-400/70 bg-gradient-to-br from-[#0b231c]/95 to-[#0a101d]/95 shadow-[0_0_28px_-6px_rgba(16,185,129,0.35)]"
                       : "border-amber-500/40 bg-gradient-to-br from-[#161524]/95 to-[#0a101d]/95"
                   }`}
                 >
                   {/* Top Row: Player Info + Live Timer */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-400/50 px-2 py-0.5 text-[10px] font-black text-rose-300">
                           <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
                           LIVE
@@ -2122,6 +2198,21 @@ function BiddingRoomContent() {
                         >
                           {auction.position}
                         </span>
+                        {isLeading && (
+                          <span className="rounded-full bg-emerald-500/20 border border-emerald-400/50 px-2 py-0.5 text-[10px] font-black text-emerald-300">
+                            👑 আপনি এগিয়ে আছেন
+                          </span>
+                        )}
+                        {wasOutbid && (
+                          <span className="rounded-full bg-rose-500/20 border border-rose-400/50 px-2 py-0.5 text-[10px] font-black text-rose-200 animate-pulse">
+                            ⚡ Outbid!
+                          </span>
+                        )}
+                        {isHotWar && (
+                          <span className="rounded-full bg-amber-500/20 border border-amber-400/50 px-2 py-0.5 text-[10px] font-black text-amber-300">
+                            🔥 Hot ({auction.bids.length} bids • {uniqueBidders} clubs)
+                          </span>
+                        )}
                         {auction.fromTeam && (
                           <span className="text-[11px] font-semibold text-slate-400">
                             Owner: {auction.fromTeam}
@@ -2450,35 +2541,85 @@ function BiddingRoomContent() {
                             </div>
                           )}
 
+                          {/* Smart Financial Impact Preview */}
+                          {!isOwnPlayer &&
+                            !isOverBalance &&
+                            selectedWalletObj &&
+                            enteredNum >= minNextBid && (
+                              <div
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] tabular-nums ${
+                                  isHighSpendWarning
+                                    ? "border-amber-500/40 bg-amber-950/25 text-amber-200"
+                                    : "border-emerald-500/25 bg-emerald-950/15 text-slate-300"
+                                }`}
+                              >
+                                <span>
+                                  জিতলে ব্যালেন্স:{" "}
+                                  <strong className="text-emerald-300">
+                                    {selectedWalletObj.liveBalance}M →{" "}
+                                    {projectedRemaining}M
+                                  </strong>
+                                  {isHighSpendWarning && (
+                                    <span className="ml-1.5 text-amber-300 font-bold">
+                                      (⚠️ ৮০%+ বাজেট)
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="text-amber-300 font-bold">
+                                  নতুন RC 150%: {Math.round(enteredNum * 1.5)}M
+                                </span>
+                              </div>
+                            )}
+
                           {/* Quick Bid Chips */}
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-bold text-slate-500 mr-1">
-                              Quick Bid:
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-bold text-slate-500 mr-1">
+                                Quick Bid:
+                              </span>
+                              <button
+                                type="button"
+                                disabled={
+                                  submittingId === auction.id ||
+                                  isOwnPlayer ||
+                                  (selectedWalletObj !== undefined &&
+                                    minNextBid > selectedWalletObj.liveBalance)
+                                }
+                                onClick={() =>
+                                  handlePlaceOrRequestBid(auction, minNextBid)
+                                }
+                                className="rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border-sky-500/35 bg-sky-500/10 hover:bg-sky-500 hover:text-slate-950 text-sky-300"
+                              >
+                                Min ({minNextBid}M)
+                              </button>
+                              {[5, 10, 20, 50].map((inc) => {
+                                const targetAmt =
+                                  auction.bids.length === 0
+                                    ? auction.basePrice + inc
+                                    : auction.currentBid + inc;
+                                const disabled =
+                                  submittingId === auction.id ||
+                                  isOwnPlayer ||
+                                  (selectedWalletObj !== undefined &&
+                                    targetAmt > selectedWalletObj.liveBalance);
+                                return (
+                                  <button
+                                    key={inc}
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() =>
+                                      handlePlaceOrRequestBid(auction, targetAmt)
+                                    }
+                                    className="rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300"
+                                  >
+                                    +{inc} ({targetAmt}M)
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              ⏱️ Anti-Snipe: শেষ 10s-এ +10s
                             </span>
-                            {[5, 10, 20, 50].map((inc) => {
-                              const targetAmt =
-                                auction.bids.length === 0
-                                  ? auction.basePrice + inc
-                                  : auction.currentBid + inc;
-                              const disabled =
-                                submittingId === auction.id ||
-                                isOwnPlayer ||
-                                (selectedWalletObj !== undefined &&
-                                  targetAmt > selectedWalletObj.liveBalance);
-                              return (
-                                <button
-                                  key={inc}
-                                  type="button"
-                                  disabled={disabled}
-                                  onClick={() =>
-                                    handlePlaceOrRequestBid(auction, targetAmt)
-                                  }
-                                  className="rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300"
-                                >
-                                  +{inc} ({targetAmt}M)
-                                </button>
-                              );
-                            })}
                           </div>
                         </>
                       )}
